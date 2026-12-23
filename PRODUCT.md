@@ -554,7 +554,7 @@ On Windows, the first command after choosing a screen or pressing **Carry on** c
 
 ## Clicking and typing
 
-On a Mac and on Windows, Opensky has its own blue pointer, so you can see where it’s about to act and keep using your mouse. It appears near the first target, then moves between targets. If it knows the button, it can often press it without a mouse at all. Otherwise it borrows your mouse for a few hundredths of a second, clicks and puts it back.
+On a Mac and on Windows, Opensky has its own blue pointer, so you can see where it’s about to act and keep using your mouse. It appears near the first target, then moves between targets. If it knows the button, it can often press it without a mouse at all. Otherwise it borrows your mouse for a few hundredths of a second, clicks and puts it back. To scroll on Windows, it lets your mouse rest there for a tenth of a second first, because some apps would otherwise scroll twice as far.
 
 On Windows, the pointer tip, label and click use the same physical pixel, even at 150% scaling. A change of display interrupts the action. Arrow keys include scan codes so browser apps can identify each key on press and release.
 
