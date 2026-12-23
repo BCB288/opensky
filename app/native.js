@@ -140,6 +140,7 @@ function windows() {
   const below = lib.func("void *GetWindow(void *, uint32_t)");
   const long = lib.func("int32_t GetWindowLongW(void *, int)");
   const owner = lib.func("uint32_t GetWindowThreadProcessId(void *, void *)");
+  const keyboardWindow = lib.func("int GetGUIThreadInfo(uint32_t, void *)");
   const layout = lib.func("void *GetKeyboardLayout(uint32_t)");
   const scanCode = lib.func(
     "uint32_t MapVirtualKeyExW(uint32_t, uint32_t, void *)",
@@ -198,6 +199,13 @@ function windows() {
     data.writeUInt32LE(data.length);
     if (handle && info(handle, data)) return data;
   }
+  // Is it a web page that gets the text? It can be inside another app's window.
+  const inBrowser = () => {
+    const state = Buffer.alloc(72); // GUITHREADINFO
+    state.writeUInt32LE(state.length);
+    const box = keyboardWindow(0, state) && state.readBigUInt64LE(16);
+    return /^(?:Chrome_|Mozilla)/.test(className(box || active()));
+  };
   // Page Up through the arrows and Delete share scan codes with the keypad.
   // Without the extended flag, Num Lock makes Windows release Shift around them.
   // The Windows key has only an extended code.
@@ -395,7 +403,12 @@ function windows() {
     key: (code, down) => key(code, down),
     type(value) {
       for (let i = 0; i < value.length; i++)
-        for (const down of [true, false]) key(value.charCodeAt(i), down, true);
+        // Browsers and apps built like one ignore this character. Return alone
+        // could send a message before the rest of it is there.
+        if (value[i] === "\n" && inBrowser()) driver.press("shift+enter");
+        else
+          for (const down of [true, false])
+            key(value.charCodeAt(i), down, true);
     },
   };
 }

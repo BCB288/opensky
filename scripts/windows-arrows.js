@@ -116,6 +116,21 @@ async function verify() {
     assert(frame.x + frame.width <= area.x + area.width, detail);
     assert(frame.y + frame.height <= area.y + area.height, detail);
     console.log("A maximized window stays on its display.");
+    // A line break in typed text stays one.
+    await win.loadURL("data:text/html,<textarea autofocus></textarea>");
+    page.focus();
+    await page.executeJavaScript("document.querySelector('textarea').focus()");
+    assert(win.isFocused() && !driver.typing() && !driver.pressing());
+    for (const character of "one\ntwo") driver.type(character);
+    let typed;
+    for (let i = 0; i < 100 && typed?.length !== 7; i++) {
+      await delay(20);
+      typed = await page.executeJavaScript(
+        "document.querySelector('textarea').value",
+      );
+    }
+    assert.equal(typed, "one\ntwo");
+    console.log("A line break in typed text stays a line break.");
   } finally {
     if (!win.isDestroyed()) win.destroy();
   }
