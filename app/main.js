@@ -158,6 +158,7 @@ const {
 const { paste } = require("./paste");
 const { createShare, WorkScreen } = require("./share");
 const { Login, LOGIN_FLAG } = require("./login");
+const { trustSystem } = require("./certificates");
 const {
   pointerMode,
   movedDuringAction,
@@ -4147,6 +4148,8 @@ else
         if (!setup?.coach?.isFocused()) noteWindow();
       });
     if (!waylandOnly) {
+      // Before the first connection, while the windows load.
+      trustSystem();
       onDevice = new OnDevice({
         programs: packagedPrograms("llama"),
         folder: path.join(app.getPath("userData"), "models"),
