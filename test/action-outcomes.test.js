@@ -134,24 +134,49 @@ test("a scroll is noticed in a small list with other text all around it", () => 
         assert.equal(scrollMoved(before, after, { x: 400, y: 500, dy }), false);
   }
 });
+// An arrow that is the same in both pictures.
+function pointed(picture, at) {
+  const left = Math.round((at.x * 599) / 1000),
+    top = Math.round((at.y * 399) / 1000);
+  for (let row = 0; row < 16; row++)
+    for (let i = 0; i <= Math.min(row, 10); i++) {
+      const offset = ((top + row) * 600 + left + i) * 4;
+      picture.bytes.fill(i * 20, offset, offset + 3);
+    }
+  return picture;
+}
 test("the mouse pointer in the picture doesn't hide a scroll", () => {
-  // It rests on the empty side of a page and is the same in both pictures.
+  // It rests on the empty side of a page.
   const at = { x: 200, y: 500, dy: 90 };
-  const page = (shift, pointer) => {
-    const picture = sheet({ left: 330, shift });
-    const left = Math.round((at.x * 599) / 1000),
-      top = Math.round((at.y * 399) / 1000);
-    for (let row = 0; pointer && row < 16; row++)
-      for (let i = 0; i <= Math.min(row, 10); i++) {
-        const offset = ((top + row) * 600 + left + i) * 4;
-        picture.bytes.fill(i * 20, offset, offset + 3);
-      }
-    return picture;
-  };
-  for (const pointer of [false, true]) {
-    assert.equal(scrollMoved(page(0, pointer), page(60, pointer), at), true);
-    assert.equal(scrollMoved(page(60, pointer), page(0, pointer), at), false);
-    assert.equal(scrollMoved(page(0, pointer), page(0, pointer), at), false);
+  const page = (shift) => sheet({ left: 330, shift });
+  for (const draw of [(picture) => picture, (p) => pointed(p, at)]) {
+    const before = draw(page(0)),
+      after = draw(page(60));
+    assert.equal(scrollMoved(before, after, at), true);
+    assert.equal(scrollMoved(after, before, at), false);
+    assert.equal(scrollMoved(before, before, at), false);
+  }
+});
+test("a scroll is noticed with the person's mouse resting nearby", () => {
+  // Opensky borrows the mouse for the scroll and puts it back. In the pictures
+  // it's between the words of a small list and where Opensky scrolled.
+  const list = { x: 200, y: 140, w: 240, h: 120, words: 90 };
+  const at = { x: 620, y: 500, dy: 60 };
+  for (const mouse of [
+    { x: 520, y: 500 },
+    { x: 540, y: 460 },
+    { x: 480, y: 540 },
+  ]) {
+    const page = (shift) =>
+      pointed(sheet({ left: 0, right: 600, list: { ...list, shift } }), mouse);
+    const why = JSON.stringify(mouse);
+    for (const shift of [24, 50]) {
+      const before = page(0),
+        after = page(shift);
+      assert.equal(scrollMoved(before, after, { ...at, mouse }), true, why);
+      assert.equal(scrollMoved(after, before, { ...at, mouse }), false, why);
+      assert.equal(scrollMoved(before, before, { ...at, mouse }), false, why);
+    }
   }
 });
 test("a change that isn't a scroll under the pointer is never confirmed", () => {
@@ -230,6 +255,21 @@ test("a late scroll is verified with reads only", async () => {
   await guard.after(down, null, { hand: { scroll: { x: 500, y: 500 } } });
   assert.equal(reads, 2);
   assert.equal(guard.unverified, false);
+});
+test("the scroll check knows where the person's mouse is in each picture", async () => {
+  const seen = [];
+  const guard = desk(async () => "clock", {
+    scrollChanged: (_a, _b, at) => void seen.push(at),
+  });
+  await guard.observe("first");
+  await guard.before(down, noop);
+  let x = 100;
+  const scroll = { x: 500, y: 500, mouse: () => ({ x: (x += 50), y: 300 }) };
+  await guard.after(down, null, { hand: { scroll } });
+  assert.deepEqual(seen.slice(0, 2), [
+    { x: 500, y: 500, dy: 300, mouse: { x: 150, y: 300 } },
+    { x: 500, y: 500, dy: 300, mouse: { x: 200, y: 300 } },
+  ]);
 });
 test("typing cannot be confirmed by a change outside the focused field", async () => {
   const field = { id: "one", x: 30, y: 40, w: 250, h: 35 };

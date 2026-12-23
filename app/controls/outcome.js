@@ -15,9 +15,10 @@ const enough = 100; // This many pieces are plenty to decide.
 const still = 2; // This many pieces that stayed are where a pane ends.
 // The mouse pointer can be in the picture. It stays where it is, on top of what
 // moves. An arrow points at the spot from below, and a text cursor is around it.
+// `mouse` is where the person's own rests, if that isn't where Opensky scrolled.
 const cursor = { left: 12, right: 24, above: 16, below: 28 };
 
-function scrollMoved(a, b, { x, y, dy }) {
+function scrollMoved(a, b, { x, y, dy, mouse }) {
   if (!a || !b || !(x >= 0 && y >= 0 && x <= 1000 && y <= 1000) || !dy)
     return false;
   const { width, height } = a;
@@ -30,8 +31,12 @@ function scrollMoved(a, b, { x, y, dy }) {
     b.bytes.length !== a.bytes.length
   )
     return false;
-  const cx = Math.round((x * (width - 1)) / 1000),
-    cy = Math.round((y * (height - 1)) / 1000);
+  const pixel = (at) => [
+    Math.round((at.x * (width - 1)) / 1000),
+    Math.round((at.y * (height - 1)) / 1000),
+  ];
+  const [cx, cy] = pixel({ x, y });
+  const arrows = [[cx, cy], ...(mouse ? [pixel(mouse)] : [])];
   const wide = Math.max(8, Math.floor(width / 34));
   const gap = Math.max(1, Math.floor(wide / 16));
   const points = Math.floor(wide / gap);
@@ -107,7 +112,9 @@ function scrollMoved(a, b, { x, y, dy }) {
       after = column(b, left);
     const changed = [],
       ends = [top, bottom];
-    const covered = left <= cx + cursor.right && left + wide > cx - cursor.left;
+    const covers = arrows.filter(
+      ([at]) => left <= at + cursor.right && left + wide > at - cursor.left,
+    );
     let stayed = 0,
       around = 0,
       went = 0;
@@ -119,7 +126,11 @@ function scrollMoved(a, b, { x, y, dy }) {
         Math.abs(row - cy) <= radius && row >= top && row < bottom;
         row += way * pace, i++
       ) {
-        if (covered && row >= cy - cursor.above && row <= cy + cursor.below)
+        if (
+          covers.some(
+            ([, at]) => row >= at - cursor.above && row <= at + cursor.below,
+          )
+        )
           continue;
         const change = difference(after, row, before, row, Infinity);
         if (change >= points * 2.2) {

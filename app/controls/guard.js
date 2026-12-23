@@ -1319,7 +1319,11 @@ class Guard {
       frame === earlier ||
       (local && this.patchMatches(earlier, frame, step)) ||
       (scrolling &&
-        !this.scrollChanged(earlier, frame, { ...scrolling, dy: step.dy })) ||
+        !this.scrollChanged(earlier, frame, {
+          ...scrolling,
+          mouse: scrolling.mouse?.(),
+          dy: step.dy,
+        })) ||
       (field && !this.leftText(earlier, frame, field, step.text));
     let frame = await next();
     let same = unchanged(frame);

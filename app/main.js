@@ -2732,6 +2732,16 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
             ? {
                 x: s.x ?? ((last.x - bounds.x) * 1000) / bounds.width,
                 y: s.y ?? ((last.y - bounds.y) * 1000) / bounds.height,
+                // The person's own, which can be in the pictures too.
+                mouse: ownPointer
+                  ? () => {
+                      const at = pointer.cursor();
+                      return {
+                        x: ((at.x - bounds.x) * 1000) / bounds.width,
+                        y: ((at.y - bounds.y) * 1000) / bounds.height,
+                      };
+                    }
+                  : undefined,
               }
             : null,
         own,

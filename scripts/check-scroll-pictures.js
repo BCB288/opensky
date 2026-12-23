@@ -136,7 +136,7 @@ async function main() {
     { x: 700, y: 650 },
   ];
   const seen = { noticed: 0, scrolls: 0, wrong: 0, others: 0 };
-  // The mouse pointer rests there and is in both pictures, or it isn't.
+  // The mouse pointer rests in both pictures, or it isn't in them.
   const pointed = (picture, { x, y }) => {
     const { width, height } = picture;
     const bytes = Buffer.from(picture.bytes);
@@ -153,6 +153,10 @@ async function main() {
   const check = (before, after, at, expected, name) => {
     judge(before, after, at, expected, name);
     judge(pointed(before, at), pointed(after, at), at, expected, name);
+    // The person's own mouse is close to where Opensky scrolled.
+    const mouse = { x: at.x - 60, y: at.y - 15 };
+    const both = [pointed(before, mouse), pointed(after, mouse)];
+    judge(...both, { ...at, mouse }, expected, name);
   };
   const judge = (before, after, at, expected, name) => {
     const said = scrollMoved(before, after, at);
