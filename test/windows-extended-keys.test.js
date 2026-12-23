@@ -13,10 +13,13 @@ const geometry = {
   IsWindowVisible: () => 1,
   IsIconic: () => 0,
   GetClassNameW: () => 1,
+  GetWindowThreadProcessId: () => 1,
+  GetKeyboardLayout: () => "US",
+  MapVirtualKeyExW: (key) => codes[key] ?? 0,
 };
 const user32 = {
   func: (signature) =>
-    /GetCursorPos|MonitorFromRect|GetMonitorInfoW|GetSystemMetrics|ClipCursor|GetWindowRect|DwmGet|IsWindowVisible|IsIconic|GetClassNameW|GetTopWindow|GetWindow\(|GetWindowLongW|GetWindowThreadProcessId/.test(
+    /GetCursorPos|MonitorFromRect|GetMonitorInfoW|GetSystemMetrics|ClipCursor|GetWindowRect|DwmGet|IsWindowVisible|IsIconic|GetClassNameW|GetTopWindow|GetWindow\(|GetWindowLongW|GetWindowThreadProcessId|GetKeyboardLayout|MapVirtualKeyExW/.test(
       signature,
     )
       ? (...args) => geometry[signature.match(/\w+(?=\()/)[0]](...args)
@@ -280,33 +283,81 @@ test("a maximized window ends at the edge of its display", (t) => {
   assert.equal(driver.frameOf({}), null);
 });
 
-test("arrow key events carry their scan codes and Unicode keeps its characters", () => {
-  const take = () =>
-    sent.splice(0).map((event) => ({
-      key: event.readUInt16LE(8),
-      scan: event.readUInt16LE(10),
-      flags: event.readUInt32LE(12),
-    }));
-  for (const [arrow, key, scan] of [
-    ["up", 38, 0x48],
-    ["left", 37, 0x4b],
-    ["right", 39, 0x4d],
-    ["down", 40, 0x50],
+// What Windows answers for a US keyboard, without the keys that share a code.
+const codes = {
+  8: 0x0e,
+  9: 0x0f,
+  13: 0x1c,
+  16: 0x2a,
+  17: 0x1d,
+  33: 0x49,
+  37: 0x4b,
+  38: 0x48,
+  39: 0x4d,
+  40: 0x50,
+  65: 0x1e,
+  75: 0x25,
+  91: 0x5b,
+};
+const take = () =>
+  sent.splice(0).map((event) => ({
+    key: event.readUInt16LE(8),
+    scan: event.readUInt16LE(10),
+    flags: event.readUInt32LE(12),
+  }));
+test("every key event says which key it is, and Unicode keeps its characters", () => {
+  for (const [name, key, extended] of [
+    ["up", 38, 1],
+    ["left", 37, 1],
+    ["right", 39, 1],
+    ["down", 40, 1],
+    ["pageup", 33, 1],
+    ["meta", 91, 1],
+    ["enter", 13, 0],
+    ["tab", 9, 0],
+    ["backspace", 8, 0],
+    ["k", 75, 0],
   ]) {
-    driver.press("shift+" + arrow);
-    assert.deepEqual(take(), [
-      { key: 16, scan: 0, flags: 0 },
-      { key, scan, flags: 1 },
-      { key, scan, flags: 3 },
-      { key: 16, scan: 0, flags: 2 },
-    ]);
-    // These four code points have the same values as the arrow virtual keys.
+    driver.press("shift+" + name);
+    const scan = codes[key];
+    assert.deepEqual(
+      take(),
+      [
+        { key: 16, scan: 0x2a, flags: 0 },
+        { key, scan, flags: extended },
+        { key, scan, flags: extended | 2 },
+        { key: 16, scan: 0x2a, flags: 2 },
+      ],
+      name,
+    );
+    // The character with the same number as this key.
     driver.type(String.fromCharCode(key));
     assert.deepEqual(take(), [
       { key: 0, scan: key, flags: 4 },
       { key: 0, scan: key, flags: 6 },
     ]);
   }
+});
+
+test("a key is named by the keyboard of the window in front", (t) => {
+  t.mock.method(geometry, "GetWindowThreadProcessId", () => 7);
+  t.mock.method(geometry, "GetKeyboardLayout", (thread) =>
+    thread === 7 ? "French" : "US",
+  );
+  // A is where Q is on a US keyboard.
+  t.mock.method(geometry, "MapVirtualKeyExW", (key, kind, layout) =>
+    kind === 0 && layout === "French" && key === 65 ? 0x10 : codes[key],
+  );
+  driver.press("ctrl+a");
+  assert.deepEqual(
+    take().map(({ key, scan }) => [key, scan]),
+    [
+      [17, 0x1d],
+      [65, 0x10],
+      [65, 0x10],
+      [17, 0x1d],
+    ],
+  );
 });
 
 test("a failed key release still lets every modifier up once", (t) => {
