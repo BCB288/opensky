@@ -282,3 +282,107 @@ test("a cancelled result check discards a late change without consuming another 
   assert.equal(guard.takeFrame(), null);
   assert.deepEqual(guard.stalled, []);
 });
+test("a slow app still gets credit once its result shows", async () => {
+  const text = { action: "type", text: "sample" };
+  const enter = { action: "press", text: "enter" };
+  const open = { action: "open", text: "notes" };
+  let ready;
+  for (const [name, step, shows, hand = {}] of [
+    ["typing", text, "typed"],
+    ["a key", enter, "sent"],
+    ["a scroll", down, "moved", { scroll: { x: 50, y: 50 } }],
+    ["an app", open, "opened", { atApp: () => ready }],
+  ]) {
+    for (const looks of ["the AI looks again", "the AI has finished"]) {
+      ready = false;
+      let screen = "start";
+      const guard = desk(async () => screen, {
+        scrollChanged: (a, b) => b === "moved",
+      });
+      await guard.observe("start");
+      await guard.before(step, noop);
+      await guard.after(step, false, { settle: true, hand });
+      assert.equal(guard.unverified, true, name);
+      // Something else on the screen doesn't count for a scroll or an app.
+      if (hand.scroll || hand.atApp) {
+        screen = "clock";
+        guard.saw(screen);
+        await guard.observe(screen);
+        assert.equal(guard.unverified, true, name);
+      }
+      screen = shows;
+      ready = true;
+      if (looks === "the AI has finished") await guard.late();
+      else {
+        guard.saw(screen);
+        await guard.observe(screen);
+      }
+      assert.equal(guard.unverified, false, `${name}, ${looks}`);
+      assert.equal(guard.uncertain, false, `${name}, ${looks}`);
+    }
+  }
+});
+test("only a result that is there for sure lets the AI do the same again", async () => {
+  for (const [step, shows, again] of [
+    [down, "moved", true],
+    [{ action: "press", text: "enter" }, "sent", false],
+    [{ action: "click", x: 500, y: 500 }, "changed", false],
+  ]) {
+    let screen = "start";
+    const guard = desk(async () => screen, {
+      scrollChanged: (a, b) => b === "moved",
+    });
+    await guard.observe("start");
+    await guard.before(step, noop);
+    await guard.after(step, false, {
+      settle: true,
+      arrived: true,
+      hand: { scroll: step === down && { x: 50, y: 50 } },
+    });
+    screen = shows;
+    guard.saw(screen);
+    await guard.observe(screen);
+    assert.equal(guard.uncertain, false);
+    if (again) await guard.before(step, noop);
+    else
+      await assert.rejects(
+        guard.before(step, noop),
+        /no visible effect/,
+        shows,
+      );
+  }
+});
+test("a late change the person can have made confirms nothing", async () => {
+  for (const when of ["during the step", "while the AI answers"]) {
+    let clicks = 0;
+    let screen = "start";
+    const guard = desk(async () => screen, { clicks: () => clicks });
+    const step = { action: "press", text: "enter" };
+    await guard.observe("start");
+    await guard.before(step, noop);
+    const hand = { ...guard.hands(), own: {} };
+    if (when === "during the step") clicks++;
+    await guard.after(step, false, { settle: true, hand });
+    if (when !== "during the step") clicks++;
+    screen = "theirs";
+    await guard.late();
+    guard.saw(screen);
+    await guard.observe(screen);
+    assert.equal(guard.unverified, true, when);
+  }
+});
+test("something that passes through one picture isn't a late result", async (t) => {
+  const pictures = ["the bar", "start", "a toast", "start"];
+  let time = 0;
+  const guard = desk(async () => "start");
+  const step = { action: "press", text: "enter" };
+  await guard.observe("start");
+  await guard.before(step, noop);
+  await guard.after(step, false, { settle: true, hand: {} });
+  guard.read = async () => pictures.shift() ?? "start";
+  guard.delay = async (ms) => void (time += ms);
+  t.mock.method(performance, "now", () => time);
+  await guard.late();
+  assert.equal(guard.unverified, true);
+  assert(time >= 1000 && time <= 1300, String(time));
+});
