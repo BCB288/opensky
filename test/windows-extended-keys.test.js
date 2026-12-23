@@ -16,10 +16,11 @@ const geometry = {
   GetWindowThreadProcessId: () => 1,
   GetKeyboardLayout: () => "US",
   MapVirtualKeyExW: (key) => codes[key] ?? 0,
+  GetGUIThreadInfo: () => 0,
 };
 const user32 = {
   func: (signature) =>
-    /GetCursorPos|MonitorFromRect|GetMonitorInfoW|GetSystemMetrics|ClipCursor|GetWindowRect|DwmGet|IsWindowVisible|IsIconic|GetClassNameW|GetTopWindow|GetWindow\(|GetWindowLongW|GetWindowThreadProcessId|GetKeyboardLayout|MapVirtualKeyExW/.test(
+    /GetCursorPos|MonitorFromRect|GetMonitorInfoW|GetSystemMetrics|ClipCursor|GetWindowRect|DwmGet|IsWindowVisible|IsIconic|GetClassNameW|GetTopWindow|GetWindow\(|GetWindowLongW|GetWindowThreadProcessId|GetKeyboardLayout|MapVirtualKeyExW|GetGUIThreadInfo/.test(
       signature,
     )
       ? (...args) => geometry[signature.match(/\w+(?=\()/)[0]](...args)
@@ -358,6 +359,54 @@ test("a key is named by the keyboard of the window in front", (t) => {
       [17, 0x1d],
     ],
   );
+});
+
+test("a line break in typed text reaches a browser, and never presses Return alone", (t) => {
+  // A browser drops the character. The box with the keyboard can belong to a
+  // browser inside another app's window.
+  const front = 1n,
+    box = 2n;
+  let classes, focused;
+  t.mock.method(geometry, "GetClassNameW", (window, out) => {
+    const name = window === box ? classes.box : classes.front;
+    out.write(name, "utf16le");
+    return name.length;
+  });
+  t.mock.method(geometry, "GetGUIThreadInfo", (thread, out) => {
+    assert.equal(thread, 0);
+    assert.equal(out.readUInt32LE(0), 72);
+    out.writeBigUInt64LE(front, 8);
+    out.writeBigUInt64LE(focused ? box : 0n, 16);
+    return focused === null ? 0 : 1;
+  });
+  const shiftReturn = [
+    { key: 16, scan: 0x2a, flags: 0 },
+    { key: 13, scan: 0x1c, flags: 0 },
+    { key: 13, scan: 0x1c, flags: 2 },
+    { key: 16, scan: 0x2a, flags: 2 },
+  ];
+  const character = [
+    { key: 0, scan: 10, flags: 4 },
+    { key: 0, scan: 10, flags: 6 },
+  ];
+  for (const [name, inside, focus, expected] of [
+    ["Chrome_WidgetWin_1", "Chrome_WidgetWin_1", true, shiftReturn],
+    ["MozillaWindowClass", "MozillaWindowClass", true, shiftReturn],
+    ["TeamsWebView", "Chrome_WidgetWin_1", true, shiftReturn],
+    // Windows doesn't always say which box it is.
+    ["Chrome_WidgetWin_1", "", false, shiftReturn],
+    ["Chrome_WidgetWin_1", "", null, shiftReturn],
+    ["Notepad", "Edit", true, character],
+    ["XLMAIN", "EXCEL7", true, character],
+    ["Notepad", "", null, character],
+  ]) {
+    classes = { front: name, box: inside };
+    focused = focus;
+    driver.type("\n");
+    assert.deepEqual(take(), expected, name);
+    driver.type("a");
+    assert.equal(take().length, 2);
+  }
 });
 
 test("a failed key release still lets every modifier up once", (t) => {
