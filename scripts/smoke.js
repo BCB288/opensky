@@ -20,6 +20,7 @@ const {
   systemPreferences,
 } = require("electron");
 const { setTimeout: wait } = require("node:timers/promises");
+const { getCACertificates } = require("node:tls");
 const assert = require("node:assert/strict");
 const { twoScreens } = require("./screen-fixture");
 const { translate } = require("../app/i18n");
@@ -192,6 +193,9 @@ app
       );
       return bar;
     }, "the bar");
+    // Antivirus programs sign connections with a certificate of their own.
+    const trusted = new Set(getCACertificates("default"));
+    assert(getCACertificates("system").every((one) => trusted.has(one)));
     const run = (code) => bar.webContents.executeJavaScript(code, true);
     const check = async (code) => {
       for (let i = 0; i < 160; i++) {
