@@ -44,6 +44,7 @@ const sheet = ({
   period = Infinity,
   still = 0,
   light = 1,
+  list = null,
 } = {}) => {
   const width = 600,
     height = 400;
@@ -54,7 +55,16 @@ const sheet = ({
   };
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
-      const row = y + (x >= still ? shift : 0);
+      // A list on top of the page has words of its own and scrolls alone.
+      const inside =
+        list &&
+        x >= list.x &&
+        x < list.x + list.w &&
+        y >= list.y &&
+        y < list.y + list.h;
+      if (inside && x >= list.x + list.words) continue;
+      const row =
+        y + (inside ? 7000 + list.shift : x >= still && !list ? shift : 0);
       const line = Math.floor(row / 20) % period;
       // Letters are 10 pixels tall with 10 pixels between the lines.
       const letter =
@@ -91,6 +101,57 @@ test("a scroll is noticed on pale text, dark pages and beside empty space", () =
         `${name} ${shift}, back up`,
       );
     }
+  }
+});
+test("a scroll is noticed in a small list with other text all around it", () => {
+  const box = { x: 200, y: 140, w: 240, h: 120, words: 240 };
+  const page = (list) => sheet({ left: 0, right: 600, list });
+  for (const words of [240, 90]) {
+    const before = page({ ...box, words, shift: 0 });
+    for (const shift of [24, 50, 70]) {
+      const after = page({ ...box, words, shift });
+      // On the words, or on the empty space beside them.
+      for (const x of [400, 600]) {
+        const at = { x, y: 500, dy: 60 };
+        const why = `${words} ${shift} ${x}`;
+        assert.equal(scrollMoved(before, after, at), true, why);
+        assert.equal(scrollMoved(after, before, at), false, why);
+        assert.equal(scrollMoved(before, after, { ...at, dy: -60 }), false);
+        assert.equal(scrollMoved(after, before, { ...at, dy: -60 }), true, why);
+      }
+      // The pointer is on the page around it, which didn't move.
+      for (const [x, y] of [
+        [500, 200],
+        [500, 800],
+        [150, 500],
+        [900, 500],
+      ])
+        assert.equal(scrollMoved(before, after, { x, y, dy: 60 }), false);
+    }
+    // It shows other words, or it closed.
+    for (const after of [page({ ...box, words, shift: 5000 }), page(null)])
+      for (const dy of [60, -60])
+        assert.equal(scrollMoved(before, after, { x: 400, y: 500, dy }), false);
+  }
+});
+test("the mouse pointer in the picture doesn't hide a scroll", () => {
+  // It rests on the empty side of a page and is the same in both pictures.
+  const at = { x: 200, y: 500, dy: 90 };
+  const page = (shift, pointer) => {
+    const picture = sheet({ left: 330, shift });
+    const left = Math.round((at.x * 599) / 1000),
+      top = Math.round((at.y * 399) / 1000);
+    for (let row = 0; pointer && row < 16; row++)
+      for (let i = 0; i <= Math.min(row, 10); i++) {
+        const offset = ((top + row) * 600 + left + i) * 4;
+        picture.bytes.fill(i * 20, offset, offset + 3);
+      }
+    return picture;
+  };
+  for (const pointer of [false, true]) {
+    assert.equal(scrollMoved(page(0, pointer), page(60, pointer), at), true);
+    assert.equal(scrollMoved(page(60, pointer), page(0, pointer), at), false);
+    assert.equal(scrollMoved(page(0, pointer), page(0, pointer), at), false);
   }
 });
 test("a change that isn't a scroll under the pointer is never confirmed", () => {
