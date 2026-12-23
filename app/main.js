@@ -3125,6 +3125,15 @@ function connect() {
       check();
     };
   }
+  // The AI can answer before its last click shows. Hide the bar as for any other
+  // picture, and look again.
+  async function lookLate(token) {
+    await hideThinkingBar();
+    if (token !== epoch || reviewing()) return;
+    prepare();
+    await settled;
+    if (token === epoch) await guard.late();
+  }
   function offerStop(token) {
     if (token !== epoch || !visibility?.parked) return;
     clearTimeout(thinkingTimer);
@@ -3227,19 +3236,25 @@ function connect() {
       if (token !== epoch) throw Error("Cancelled");
       return act(steps);
     },
-    // After doing something, a few words are enough. An answer stays open.
-    done: (message) =>
-      message.startsWith("Paused · ")
-        ? stop(message)
-        : // It ended without a word although a step is still missing.
-          guard.unfinished && /^done[.!]?$/i.test(message)
-          ? stop("Paused · The target changed. Ask again.")
-          : finish(
-              tr(message),
-              acted && message.length <= 48 && !/[\n?]/.test(message)
-                ? "done"
-                : "reply",
-            ),
+    done: (message) => {
+      if (message.startsWith("Paused · ")) return stop(message);
+      // It ended without a word although a step is still missing.
+      if (guard.unfinished && /^done[.!]?$/i.test(message))
+        return stop("Paused · The target changed. Ask again.");
+      // After doing something, a few words are enough. An answer stays open.
+      const end = () =>
+        finish(
+          tr(message),
+          acted && message.length <= 48 && !/[\n?]/.test(message)
+            ? "done"
+            : "reply",
+        );
+      if (!guard.uncertain) return end();
+      const token = epoch;
+      return lookLate(token)
+        .catch(() => {})
+        .then(() => token === epoch && end());
+    },
     // A door or a cough isn't a request that went wrong.
     missed: (brief) =>
       finish(brief ? "" : tr("Didn’t catch that. Try again?"), "missed"),

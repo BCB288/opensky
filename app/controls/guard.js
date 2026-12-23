@@ -641,6 +641,28 @@ class Guard {
     run.unsent = unsent;
     return run;
   }
+  // Whether the last click landed without anything to show for it yet.
+  get uncertain() {
+    return this.unverifiedClick && !this.unverified;
+  }
+  // Some apps take longer to react than the AI is given to look. Give them one
+  // more second before saying that nobody can tell. This sends nothing.
+  async late() {
+    const { observation, signal } = this;
+    const until = performance.now() + 1000;
+    while (this.uncertain && observation) {
+      const frame = await this.read();
+      if (signal.aborted || observation !== this.observation) return;
+      if (
+        frame &&
+        frame !== observation.frame &&
+        !this.patchMatches(observation.frame, frame, { action: "wait" })
+      )
+        this.unverifiedClick = false;
+      else if (performance.now() >= until) return;
+      else await this.delay(200);
+    }
+  }
   takeFrame() {
     const cached = this.cached;
     this.cached = null;

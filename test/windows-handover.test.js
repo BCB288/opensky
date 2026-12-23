@@ -1878,6 +1878,43 @@ test("a final double-click needs a visible result before reporting success", asy
   }
 });
 
+test("a click can show its result while the AI is already answering", async (t) => {
+  for (const [shows, outcome] of [
+    [900, "done"],
+    [2500, "done"],
+    [Infinity, "notice"],
+  ]) {
+    const desk = working(t);
+    const client = desk.api.localVoice();
+    await desk.api.look();
+    if (shows < Infinity)
+      desk.onClick = () => desk.later(shows, () => desk.frame++);
+    await desk.api.act([{ ...click, action: "double_click" }]);
+    await desk.api.look();
+    // The AI takes a moment to answer, and doesn't look again.
+    await desk.pass(1000);
+    const asked = desk.now;
+    await client.done("Opened it");
+    assert.deepEqual(ends(desk), [outcome], shows);
+    assert(desk.now - asked < 1500);
+    // Looking again never repeats the click.
+    assert.deepEqual(desk.sent, [["click"]]);
+  }
+});
+
+test("Stop while Opensky looks for a late result ends the request", async (t) => {
+  const desk = working(t);
+  const client = desk.api.localVoice();
+  await desk.api.look();
+  await desk.api.act([{ ...click, action: "double_click" }]);
+  await desk.api.look();
+  desk.later(300, () => desk.api.stop());
+  desk.later(500, () => desk.frame++);
+  await client.done("Opened it");
+  assert(!ends(desk).includes("done"), String(ends(desk)));
+  assert(!ends(desk).includes("notice"), String(ends(desk)));
+});
+
 test("held back text is explained as a pause, not as a click", async (t) => {
   const desk = working(t);
   desk.onClick = () => {
