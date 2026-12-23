@@ -202,21 +202,34 @@ async function main() {
     const load = () =>
       win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
     await load();
+    // Windows makes this window smaller when the screen is, so ask the page
+    // where the list is.
+    const box = await win.webContents.executeJavaScript(
+      `(({ x, y, width, height }) => ({ x: x / innerWidth, y: y / innerHeight,
+        w: width / innerWidth, h: height / innerHeight }))(list.getBoundingClientRect())`,
+    );
+    const inside = (right, down) => ({
+      x: 1000 * (box.x + right * box.w),
+      y: 1000 * (box.y + down * box.h),
+    });
     for (const dy of [40, 90, 130, -90]) {
       await run("scrollTo(0, 900); list.scrollTop = 600");
       const before = await picture();
       await run(`list.scrollTop = ${600 + dy}`);
       const after = await picture();
-      for (const at of [
-        { x: 480, y: 500 },
-        { x: 520, y: 430 },
-      ]) {
+      for (const at of [inside(0.3, 0.5), inside(0.5, 0.3)]) {
         check(before, after, { ...at, dy }, true, name);
         check(before, after, { ...at, dy: -dy }, false, "the other direction");
       }
       // The pointer is on the page, above or below the list.
-      for (const y of name.includes("desktop") ? [] : [120, 900])
-        check(before, after, { x: 500, y, dy }, false, "another pane");
+      for (const down of name.includes("desktop") ? [] : [-0.5, 1.4])
+        check(
+          before,
+          after,
+          { ...inside(0.4, down), dy },
+          false,
+          "another pane",
+        );
     }
     // The list shows something else, without a scroll.
     for (const [change, code] of Object.entries({
@@ -230,7 +243,7 @@ async function main() {
       await run(code);
       const after = await picture();
       for (const dy of [120, -120])
-        check(before, after, { x: 500, y: 480, dy }, false, change);
+        check(before, after, { ...inside(0.4, 0.5), dy }, false, change);
     }
   }
   for (const [name, { right, of }] of Object.entries(result))
