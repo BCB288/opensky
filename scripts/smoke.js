@@ -20,6 +20,7 @@ const {
   systemPreferences,
 } = require("electron");
 const { setTimeout: wait } = require("node:timers/promises");
+const { getDefaultAutoSelectFamilyAttemptTimeout } = require("node:net");
 const assert = require("node:assert/strict");
 const { twoScreens } = require("./screen-fixture");
 const { translate } = require("../app/i18n");
@@ -192,6 +193,8 @@ app
       );
       return bar;
     }, "the bar");
+    // On a slow line, a server can take this long to answer.
+    assert(getDefaultAutoSelectFamilyAttemptTimeout() >= 1000);
     const run = (code) => bar.webContents.executeJavaScript(code, true);
     const check = async (code) => {
       for (let i = 0; i < 160; i++) {
