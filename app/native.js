@@ -59,8 +59,10 @@ function quartz() {
     point,
     "int",
   ]);
+  // The first distance has a place of its own. Apple silicon reads it from
+  // somewhere else than the optional ones after it.
   const wheel = lib.func(
-    "void *CGEventCreateScrollWheelEvent(void *, int, uint32_t, ...)",
+    "void *CGEventCreateScrollWheelEvent(void *, int, uint32_t, int32_t, ...)",
   );
   const keyboard = lib.func(
     "void *CGEventCreateKeyboardEvent(void *, uint16_t, bool)",
@@ -102,7 +104,7 @@ function quartz() {
           emit(e);
         }
     },
-    scroll: (dy) => emit(wheel(null, 0, 1, "int", -dy)),
+    scroll: (dy) => emit(wheel(null, 0, 1, -dy)),
     key(code, down, mask) {
       const e = keyboard(null, code, down);
       flags(e, mask);
