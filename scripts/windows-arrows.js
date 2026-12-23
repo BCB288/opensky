@@ -65,6 +65,22 @@ async function verify() {
     win.focus();
     page.focus();
     await exercise(win, driver, send, console.log);
+    // Other keys name themselves too, also inside a shortcut.
+    await page.executeJavaScript(`
+      window.codes = [];
+      addEventListener("keydown", (e) => window.codes.push(e.code));
+      void 0;
+    `);
+    assert(win.isFocused() && !driver.typing() && !driver.pressing());
+    driver.press("ctrl+shift+k");
+    driver.press("enter");
+    let codes;
+    for (let i = 0; i < 100 && !(codes?.length >= 4); i++) {
+      await delay(20);
+      codes = await page.executeJavaScript("window.codes");
+    }
+    assert.deepEqual(codes, ["ControlLeft", "ShiftLeft", "KeyK", "Enter"]);
+    console.log("A shortcut and Return name each of their keys.");
     const target = {
       win,
       driver,
