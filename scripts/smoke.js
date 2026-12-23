@@ -20,6 +20,7 @@ const {
   systemPreferences,
 } = require("electron");
 const { setTimeout: wait } = require("node:timers/promises");
+const { getDefaultAutoSelectFamilyAttemptTimeout } = require("node:net");
 const { getCACertificates } = require("node:tls");
 const assert = require("node:assert/strict");
 const { twoScreens } = require("./screen-fixture");
@@ -193,6 +194,8 @@ app
       );
       return bar;
     }, "the bar");
+    // On a slow line, a server can take this long to answer.
+    assert(getDefaultAutoSelectFamilyAttemptTimeout() >= 1000);
     // Antivirus programs sign connections with a certificate of their own.
     const trusted = new Set(getCACertificates("default"));
     assert(getCACertificates("system").every((one) => trusted.has(one)));
