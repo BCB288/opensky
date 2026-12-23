@@ -1908,22 +1908,22 @@ function listeningTip() {
     ? tr("Opensky · Sharing screen and microphone")
     : tr("Opensky · Listening");
 }
+// Ran without the AI.
+const ranHere = (request) =>
+  !!request && (request.number !== undefined || isWorkflow(request.text));
 function finish(message, kind = "done") {
   clearThinkingBar();
   if (guard.unverified || guard.unverifiedClick) {
     kind = "notice";
     // It held the rest back, because the keys would have gone somewhere else.
-    const local =
-      lesson ||
-      request === null ||
-      (!request && voice) ||
-      (request && (request.number !== undefined || isWorkflow(request.text)));
-    if (local) request = null;
+    const here =
+      lesson || request === null || (!request && voice) || ranHere(request);
+    if (here) request = null;
     else if (request) request.inspect = true;
     message =
-      guard.lost && !local
+      guard.lost && !here
         ? paused(tr("Paused · The target changed. Ask again."))
-        : unsure(tr, guard.reason, !local);
+        : unsure(tr, guard.reason, !here);
   } else if (guard.unverifiedLaunch) {
     kind = "note";
     message = tr("Did that work?");
@@ -3249,7 +3249,8 @@ function connect() {
             ? "done"
             : "reply",
         );
-      if (!guard.uncertain) return end();
+      // A workflow stopped at the step it couldn't confirm. That stays so.
+      if (!guard.uncertain || lesson || ranHere(request)) return end();
       const token = epoch;
       return lookLate(token)
         .catch(() => {})

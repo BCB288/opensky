@@ -1878,27 +1878,28 @@ test("a final double-click needs a visible result before reporting success", asy
   }
 });
 
-test("a click can show its result while the AI is already answering", async (t) => {
-  for (const [shows, outcome] of [
-    [900, "done"],
-    [2500, "done"],
-    [Infinity, "notice"],
+test("a result can show while the AI is already answering", async (t) => {
+  for (const [step, shows, outcome] of [
+    [{ ...click, action: "double_click" }, 900, "done"],
+    [{ ...click, action: "double_click" }, 2500, "done"],
+    [{ ...click, action: "double_click" }, Infinity, "notice"],
+    [{ action: "press", text: "enter" }, 2500, "done"],
+    [{ action: "press", text: "enter" }, Infinity, "notice"],
   ]) {
     const desk = working(t);
     const client = desk.api.localVoice();
     await desk.api.look();
-    if (shows < Infinity)
-      desk.onClick = () => desk.later(shows, () => desk.frame++);
-    await desk.api.act([{ ...click, action: "double_click" }]);
+    if (shows < Infinity) desk.later(shows, () => desk.frame++);
+    await desk.api.act([step]);
     await desk.api.look();
     // The AI takes a moment to answer, and doesn't look again.
     await desk.pass(1000);
     const asked = desk.now;
     await client.done("Opened it");
-    assert.deepEqual(ends(desk), [outcome], shows);
+    assert.deepEqual(ends(desk), [outcome], step.action + shows);
     assert(desk.now - asked < 1500);
-    // Looking again never repeats the click.
-    assert.deepEqual(desk.sent, [["click"]]);
+    // Looking again never repeats the step.
+    assert.equal(desk.sent.length, 1);
   }
 });
 
