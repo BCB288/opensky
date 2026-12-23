@@ -201,7 +201,9 @@ app
     assert(getCACertificates("system").every((one) => trusted.has(one)));
     const run = (code) => bar.webContents.executeJavaScript(code, true);
     const check = async (code) => {
-      for (let i = 0; i < 160; i++) {
+      // The first question of a busy hosted Mac took longer than 4 seconds.
+      const until = performance.now() + 15000;
+      while (performance.now() < until) {
         if (await run(code)) return;
         await wait(25);
       }

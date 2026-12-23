@@ -123,7 +123,7 @@ const {
   trueFocus,
   watchActiveWindow,
 } = require("./visibility");
-const { Pointer, Unseen, gridPoint } = require("./pointer");
+const { Pointer, Unseen, gridPoint, wheelRest } = require("./pointer");
 const { createBrowser } = require("./browser");
 const {
   browserCommand,
@@ -1914,22 +1914,22 @@ function listeningTip() {
     ? tr("Opensky · Sharing screen and microphone")
     : tr("Opensky · Listening");
 }
+// Ran without the AI.
+const ranHere = (request) =>
+  !!request && (request.number !== undefined || isWorkflow(request.text));
 function finish(message, kind = "done") {
   clearThinkingBar();
   if (guard.unverified || guard.unverifiedClick) {
     kind = "notice";
     // It held the rest back, because the keys would have gone somewhere else.
-    const local =
-      lesson ||
-      request === null ||
-      (!request && voice) ||
-      (request && (request.number !== undefined || isWorkflow(request.text)));
-    if (local) request = null;
+    const here =
+      lesson || request === null || (!request && voice) || ranHere(request);
+    if (here) request = null;
     else if (request) request.inspect = true;
     message =
-      guard.lost && !local
+      guard.lost && !here
         ? paused(tr("Paused · The target changed. Ask again."))
-        : unsure(tr, guard.reason, !local);
+        : unsure(tr, guard.reason, !here);
   } else if (guard.unverifiedLaunch) {
     kind = "note";
     message = tr("Did that work?");
@@ -2738,6 +2738,16 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
             ? {
                 x: s.x ?? ((last.x - bounds.x) * 1000) / bounds.width,
                 y: s.y ?? ((last.y - bounds.y) * 1000) / bounds.height,
+                // The person's own, which can be in the pictures too.
+                mouse: ownPointer
+                  ? () => {
+                      const at = pointer.cursor();
+                      return {
+                        x: ((at.x - bounds.x) * 1000) / bounds.width,
+                        y: ((at.y - bounds.y) * 1000) / bounds.height,
+                      };
+                    }
+                  : undefined,
               }
             : null,
         own,
@@ -2880,7 +2890,12 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
         return clicking(place);
       };
       if (p && pointerInput) {
-        await pointer.borrow(at, before.verify ?? check, send);
+        await pointer.borrow(
+          at,
+          before.verify ?? check,
+          send,
+          windows && a === "scroll" ? wheelRest : undefined,
+        );
         arrived = true;
       } else {
         await pointer.free(check);
@@ -3131,6 +3146,15 @@ function connect() {
       check();
     };
   }
+  // The AI can answer before its last click shows. Hide the bar as for any other
+  // picture, and look again.
+  async function lookLate(token) {
+    await hideThinkingBar();
+    if (token !== epoch || reviewing()) return;
+    prepare();
+    await settled;
+    if (token === epoch) await guard.late();
+  }
   function offerStop(token) {
     if (token !== epoch || !visibility?.parked) return;
     clearTimeout(thinkingTimer);
@@ -3233,19 +3257,26 @@ function connect() {
       if (token !== epoch) throw Error("Cancelled");
       return act(steps);
     },
-    // After doing something, a few words are enough. An answer stays open.
-    done: (message) =>
-      message.startsWith("Paused · ")
-        ? stop(message)
-        : // It ended without a word although a step is still missing.
-          guard.unfinished && /^done[.!]?$/i.test(message)
-          ? stop("Paused · The target changed. Ask again.")
-          : finish(
-              tr(message),
-              acted && message.length <= 48 && !/[\n?]/.test(message)
-                ? "done"
-                : "reply",
-            ),
+    done: (message) => {
+      if (message.startsWith("Paused · ")) return stop(message);
+      // It ended without a word although a step is still missing.
+      if (guard.unfinished && /^done[.!]?$/i.test(message))
+        return stop("Paused · The target changed. Ask again.");
+      // After doing something, a few words are enough. An answer stays open.
+      const end = () =>
+        finish(
+          tr(message),
+          acted && message.length <= 48 && !/[\n?]/.test(message)
+            ? "done"
+            : "reply",
+        );
+      // A workflow stopped at the step it couldn't confirm. That stays so.
+      if (!guard.uncertain || lesson || ranHere(request)) return end();
+      const token = epoch;
+      return lookLate(token)
+        .catch(() => {})
+        .then(() => token === epoch && end());
+    },
     // A door or a cough isn't a request that went wrong.
     missed: (brief) =>
       finish(brief ? "" : tr("Didn’t catch that. Try again?"), "missed"),
