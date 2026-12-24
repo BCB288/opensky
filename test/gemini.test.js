@@ -179,6 +179,24 @@ test("Gemini audio keeps its initial control lookup local and skips idle video",
   );
 });
 
+test("a spoken answer cannot use an old monitor, even with identical pixels", async (t) => {
+  let version = 1;
+  const { bot, actions, errors } = setup(t, "gemini", {
+    displayVersion: () => version,
+    observe: async () => "",
+  });
+  const ws = await start(bot);
+  bot.audio(Buffer.alloc(640));
+  await flush();
+  ws.message({ voiceActivity: { type: "ACTIVITY_END" } });
+  version++;
+  await bot.screen.update(true);
+  ws.message({ toolCall: { functionCalls: [call] } });
+  await flush();
+  assert.deepEqual(actions, []);
+  assert.match(errors.at(-1), /target changed/i);
+});
+
 test("a spoken Gemini click stays bound to the request even as live video changes", async (t) => {
   const { Guard } = require("../app/controls/guard");
   for (const moved of [true, false]) {
@@ -1044,6 +1062,58 @@ test("a fresh tool ID cannot repeat a desktop input within a turn, but the next 
   assert.equal(actions.length, 2);
 });
 
+test("an input that wasn't sent can follow again, and a built-in one is never called done", async (t) => {
+  const { bot, actions, answers, errors } = setup(t);
+  let sent = false;
+  bot.bind = () =>
+    Object.assign(
+      async (steps) => {
+        actions.push(steps);
+        return sent ? "" : "It was not sent.";
+      },
+      { unsent: () => !sent },
+    );
+  bot.observe = async () => "";
+  const ws = await start(bot);
+  const call = async (id, step) => {
+    ws.message({
+      toolCall: {
+        functionCalls: [{ id, name: "desktop", args: { steps: [step] } }],
+      },
+    });
+    await flush();
+  };
+  const output = () =>
+    ws.sent.at(-1).toolResponse.functionResponses[0].response.output;
+  await bot.ask("Open the second result");
+  const click = { action: "click", effect: "none", x: 500, y: 500 };
+  await call("a", click);
+  assert.match(output(), /was not sent/);
+  sent = true;
+  await call("b", click);
+  assert.equal(actions.length, 2);
+  // It ran now, so the same one again is a duplicate.
+  await call("c", click);
+  assert.equal(actions.length, 2);
+  assert.match(output(), /duplicate was skipped/);
+  // The first one closes the turn that sent the call.
+  for (let i = 0; i < 2; i++)
+    ws.message({ serverContent: { turnComplete: true } });
+
+  sent = false;
+  answers.length = 0;
+  bot.audio(Buffer.alloc(640));
+  await flush();
+  ws.message({
+    serverContent: { inputTranscription: { text: "Scroll up." } },
+  });
+  ws.message({ voiceActivity: { type: "ACTIVITY_END" } });
+  await call("d", { action: "scroll", effect: "none", dy: -600 });
+  assert.equal(actions.length, 3);
+  assert.deepEqual(answers, []);
+  assert.match(errors.at(-1), /target changed/);
+});
+
 test("a final scroll transcript corrects direction, then closes the turn without a second input", async (t) => {
   const { bot, actions, answers } = setup(t);
   const ws = await start(bot);
@@ -1213,4 +1283,111 @@ test("Gemini pairs a single tool with the exact screen and refuses parallel inpu
     if (multiple) assert.match(errors[0], /new screen/);
     else assert.deepEqual(errors, []);
   }
+});
+
+test("both Gemini transports preserve a bound control and detect the same target with a fresh ref", async (t) => {
+  for (const provider of ["gemini", "routerlive"]) {
+    const sent = [];
+    const compared = [];
+    const { bot, actions, errors } = setup(t, provider, {
+      controlRefs: true,
+      observe: async () => "Latest control",
+      zoom: assert.fail,
+      bind: () =>
+        Object.assign(async (steps) => sent.push(steps), {
+          forComparison: (steps) => {
+            compared.push(steps[0].ref);
+            return [{ action: "click", effect: "none", x: 50, y: 200 }];
+          },
+        }),
+    });
+    const ws = await start(bot);
+    assert.match(JSON.stringify(ws.sent[0]), /click_control/);
+    assert.doesNotMatch(JSON.stringify(ws.sent[0]), /"zoom"/);
+    await bot.ask("Open the Share menu");
+    const select = (ref) => [{ action: "click_control", ref, effect: "none" }];
+    for (const id of ["c111111111111-1", "c222222222222-1"]) {
+      const args = { steps: select(id) };
+      ws.message(
+        bot.direct
+          ? { toolCall: { functionCalls: [{ id, name: "desktop", args }] } }
+          : {
+              type: "response.done",
+              response: {
+                status: "completed",
+                output: [
+                  {
+                    type: "function_call",
+                    name: "desktop",
+                    status: "completed",
+                    call_id: id,
+                    arguments: JSON.stringify(args),
+                  },
+                ],
+              },
+            },
+      );
+      await flush();
+    }
+    assert.deepEqual(sent, [select("c111111111111-1")]);
+    assert.deepEqual(compared, ["c111111111111-1", "c222222222222-1"]);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(actions, []);
+  }
+});
+
+test("Gemini can restore missing spaces only where matching visible text confirms a split", async (t) => {
+  const { bot, answers, actions, status } = setup(t);
+  const ws = await start(bot);
+  async function reply(chunks, parts) {
+    await bot.ask("Read that back");
+    for (const text of chunks)
+      ws.message({ serverContent: { outputTranscription: { text } } });
+    for (const part of parts)
+      ws.message({ serverContent: { modelTurn: { parts: [part] } } });
+    ws.message({ serverContent: { turnComplete: true } });
+    return answers.at(-1);
+  }
+  const chunks = ["Ya", "buscaste", "eso:", "las", "fotos", "telé", "fono."];
+  assert.equal(
+    await reply(chunks, [
+      { text: "Ya buscaste eso:" },
+      { text: " las fotos teléfono." },
+    ]),
+    "Ya buscaste eso: las fotos teléfono.",
+  );
+  assert.equal(await reply(chunks, []), chunks.join(""));
+  assert.equal(
+    await reply(["co", "mputer"], [{ text: "co mputer", thought: true }]),
+    "computer",
+  );
+  assert.equal(
+    await reply(["5", "00"], [{ text: "5 00", thought: "true" }]),
+    "500",
+  );
+  assert.equal(
+    await reply(["New", "York"], [{ text: "New York is a city" }]),
+    "NewYork",
+  );
+  assert.equal(
+    await reply(["Open", "sky"], [{ text: "O pen sky" }]),
+    "Opensky",
+  );
+  assert.equal(
+    await reply(["500", " grams."], [{ text: "50 0 grams." }]),
+    "500 grams.",
+  );
+  assert.equal(await reply(["東京", "駅"], []), "東京駅");
+  assert.equal(
+    await reply(
+      [],
+      [
+        { text: "Some private thought", thought: true },
+        { text: "A different reply." },
+      ],
+    ),
+    "Done",
+  );
+  assert(!status.some((s) => s.includes("private thought")));
+  assert.deepEqual(actions, []);
 });

@@ -327,7 +327,7 @@ const tool = {
               minimum: -3000,
               maximum: 3000,
               description:
-                "Scroll by an integer from -3000 to 3000. Positive scrolls down.",
+                "Scroll by an integer from -3000 to 3000. Positive scrolls down. In a small list, use less than its height so nothing is skipped.",
             },
             seconds: {
               type: "number",
@@ -349,17 +349,80 @@ const tool = {
 // A view boundary or driver failure must never request another click.
 class InvalidPosition extends Error {}
 class InvalidStepCount extends Error {}
+class InvalidEffect extends Error {}
 class UnsupportedCommand extends Error {
   constructor(message, hint) {
     super(message);
     this.hint = hint;
   }
 }
+
+// Only a client with the person's permission and a one-use observation can
+// resolve a reference. Raw references must never reach the input executor.
+const supportsReferences = (client) =>
+  client?.controlRefs === true &&
+  typeof client.observe === "function" &&
+  typeof client.bind === "function";
+const usesReference = (s) =>
+  s?.action === "click_control" || (s != null && Object.hasOwn(s, "ref"));
+function referenceStep(steps) {
+  // A misplaced reference isn't an ordinary batch-size mistake. It must
+  // never trigger the provider's automatic correction of malformed lists.
+  if (usesReference(steps)) throw Error("Unsupported action");
+  if (!Array.isArray(steps) || !steps.some(usesReference)) return null;
+  const [step] = steps;
+  if (
+    steps.length !== 1 ||
+    step?.action !== "click_control" ||
+    typeof step.ref !== "string" ||
+    !/^c[0-9a-f]{12}-[1-9][0-9]?$/.test(step.ref) ||
+    !effects.includes(step.effect) ||
+    Object.keys(step).some((k) => !["action", "ref", "effect"].includes(k))
+  )
+    throw Error("Unsupported action");
+  return step;
+}
+function modelSteps(steps, client, binding) {
+  if (!referenceStep(steps)) return validateModel(steps);
+  if (!supportsReferences(client) || typeof binding !== "function")
+    throw Error("Unsupported action");
+  return steps;
+}
+function modelTool(client, zoomInstructions = "") {
+  const refs = supportsReferences(client);
+  if (!refs && !zoomInstructions) return tool;
+  const { steps } = tool.parameters.properties;
+  const { action } = steps.items.properties;
+  const properties = {
+    ...steps.items.properties,
+    action: { ...action, enum: [...action.enum] },
+  };
+  if (zoomInstructions) properties.action.enum.push("zoom");
+  if (refs) {
+    properties.action.enum.push("click_control");
+    properties.ref = {
+      type: "string",
+      description:
+        "Only for click_control. Copy the exact ref from the latest full view. Use that step alone with effect and no coordinates.",
+    };
+  }
+  return {
+    ...tool,
+    description: tool.description + zoomInstructions,
+    parameters: {
+      ...tool.parameters,
+      properties: {
+        steps: { ...steps, items: { ...steps.items, properties } },
+      },
+    },
+  };
+}
 function validate(steps) {
   if (!Array.isArray(steps) || !steps.length || steps.length > maxSteps)
     throw new InvalidStepCount(`Expected 1–${maxSteps} actions`);
   for (const s of steps) {
-    if (!s || !actions.includes(s.action)) throw Error("Unsupported action");
+    if (!s || usesReference(s) || !actions.includes(s.action))
+      throw Error("Unsupported action");
     const { action: a, x, y, w, h } = s;
     if (
       ["open", "type", "press", "label"].includes(a) &&
@@ -410,7 +473,7 @@ function validate(steps) {
 function validateModel(steps) {
   validate(steps);
   if (steps.some((step) => !effects.includes(step.effect)))
-    throw Error("The model sent an invalid response.");
+    throw new InvalidEffect("The model sent an invalid response.");
   return steps;
 }
 module.exports = {
@@ -426,9 +489,15 @@ module.exports = {
   folders,
   InvalidPosition,
   InvalidStepCount,
+  InvalidEffect,
   UnsupportedCommand,
   openHint,
   shortcutHint,
+  supportsReferences,
+  usesReference,
+  referenceStep,
+  modelSteps,
+  modelTool,
   validate,
   validateModel,
   tool,

@@ -20,11 +20,20 @@ function displayKey({ id, scaleFactor, rotation, bounds }) {
   return [id, scaleFactor, rotation, x, y, width, height].join("/");
 }
 
+// `display` is the one in the picture. It can be another one by now.
 function bindScreen(
   frame,
-  { guard, act, shared, reviewing, reviewCount, media, patchMatches },
+  {
+    guard,
+    act,
+    shared,
+    display = shared(),
+    reviewing,
+    reviewCount,
+    media,
+    patchMatches,
+  },
 ) {
-  const display = shared();
   const key = displayKey(display);
   const reviews = reviewCount();
   const ensureDisplay = (current) => {
@@ -48,11 +57,10 @@ function bindScreen(
     const hands = guard.hands();
     const shot = await media("zoom", box);
     check();
-    if (
-      !shot?.image ||
-      !patchMatches(frame, shot.frame, { action: "wait" }, box)
-    )
-      throw Error(changed);
+    if (!shot?.image) throw Error(changed);
+    // Something else is there now. The AI decides from the whole screen again.
+    if (!patchMatches(frame, shot.frame, { action: "wait" }, box))
+      throw Object.assign(Error(changed), { outdated: true });
     guard.saw(shot.frame, hands);
     const { width, height } = display.bounds;
     return { ...shot, bounds: { width, height } };

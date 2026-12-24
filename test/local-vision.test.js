@@ -450,6 +450,34 @@ test("the private model never repeats a click, or claims that it worked", async 
   assert.match(done[0], /can’t tell if it’s finished/);
 });
 
+test("the private model may choose a click again that wasn't sent", async () => {
+  const reply = {
+    steps: [{ action: "click", x: 500, y: 500, effect: "none" }],
+  };
+  const sent = [];
+  let calls = 0;
+  const { client, errors, done } = onDevice(
+    [{ kind: "task" }, reply, reply, reply],
+    {
+      observe: async () => "",
+      bind: () => {
+        const unsent = ++calls === 1;
+        return Object.assign(
+          async (steps) => {
+            if (unsent) return "It was not sent.";
+            sent.push(steps);
+          },
+          { unsent: () => unsent },
+        );
+      },
+    },
+  );
+  await client.ask("Open the Share menu");
+  assert.deepEqual(errors, []);
+  assert.equal(sent.length, 1);
+  assert.match(done[0], /can’t tell if it’s finished/);
+});
+
 test("a rejected plan cannot erase the private model's last click", async () => {
   const step = { action: "click", x: 510, y: 312, effect: "none" };
   const { client, actions, done, errors } = onDevice([
@@ -514,4 +542,44 @@ test("stopping the private model while it sorts prevents everything after it", a
   assert.deepEqual(actions, []);
   assert.deepEqual(done, []);
   assert.deepEqual(errors, []);
+});
+
+test("the on-device schema allows references only with sharing, and compares fresh refs by position", async () => {
+  const select = (ref) => [{ action: "click_control", ref, effect: "none" }];
+  for (const shared of [true, false]) {
+    const sent = [];
+    const { client, requests, actions, done, errors } = onDevice(
+      [
+        { kind: "task" },
+        { steps: select("c111111111111-1") },
+        { steps: select("c222222222222-1") },
+      ],
+      {
+        controlRefs: shared,
+        observe: async () => (shared ? "Latest control" : ""),
+        bind: () =>
+          Object.assign(async (steps) => sent.push(steps), {
+            forComparison: () => [
+              { action: "click", effect: "none", x: 50, y: 200 },
+            ],
+          }),
+      },
+    );
+    await client.ask("Open the Share menu");
+    const schema = requests[1].response_format.json_schema.schema;
+    assert.equal(JSON.stringify(schema).includes("click_control"), shared);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(sent, shared ? [select("c111111111111-1")] : []);
+    if (shared) {
+      assert.deepEqual(errors, []);
+      assert.match(done[0], /can’t tell if it’s finished/);
+    } else {
+      assert.deepEqual(errors, ["Unsupported action"]);
+      assert.equal(
+        requests.length,
+        2,
+        "a rejected ref cannot trigger a replan",
+      );
+    }
+  }
 });

@@ -8,6 +8,16 @@ const words =
 for (const tens of ["twenty", "thirty", "forty"]) {
   words.push(tens, ...words.slice(1, 10).map((one) => tens + " " + one));
 }
+const numerals = new Set([
+  ...words,
+  ..."fifty sixty seventy eighty ninety hundred".split(" "),
+]);
+// After a number, these still sound like a choice with something added.
+const added = new Set(
+  "and or then plus once twice again now also but before after button buttons".split(
+    " ",
+  ),
+);
 const chinese = [..."零一二三四五六七八九"];
 for (const tens of ["十", "二十", "三十", "四十"]) {
   chinese.push(tens, ...chinese.slice(1, 10).map((one) => tens + one));
@@ -18,6 +28,16 @@ const lifetime = 20000;
 function selection(value, names) {
   const index = /^[1-9]\d?$/.test(value) ? Number(value) : names.indexOf(value);
   return index > 0 && index <= limit ? index : 0;
+}
+
+// “Click three dots” or “click one of the results” names something on the
+// screen. It's no choice from the list.
+function names(value) {
+  const next =
+    value
+      .split(" ")
+      .find((word) => !numerals.has(word) && !/^\d+$/.test(word)) ?? "";
+  return /^(?:\d+[a-z]+|[a-z]{2,})$/.test(next) && !added.has(next);
 }
 
 // Zero reserves malformed selections locally. Never guess a target or ask a
@@ -39,6 +59,7 @@ function numberCommand(input, active = false, language) {
   const value = match[1].replaceAll("-", " ");
   const index = selection(value, words);
   if (index) return index;
+  if (!active && !/^click number\b/.test(text) && names(value)) return;
   if (
     active ||
     /^click (?:number\b|[+\-#]?\d|(?:fifty|sixty|seventy|eighty|ninety)\b)/.test(
@@ -53,7 +74,7 @@ function numberCommand(input, active = false, language) {
 // readable. Otherwise it sits on the control's corner. Only the positions
 // (logical pixels) leave the main process.
 const half = 14;
-function layout(items, { width, height }) {
+function layout(items, { width, height }, buttonsOnly = false) {
   const points = [],
     targets = [];
   const ordered = items
@@ -81,6 +102,7 @@ function layout(items, { width, height }) {
         y - half < r.bottom,
     );
   for (const [i, item] of ordered.entries()) {
+    if (buttonsOnly && item.role !== "button") continue;
     if (hit(items, item.x, item.y) !== item) continue;
     const r = rects[i];
     const middle = (r.top + r.bottom) / 2;
@@ -130,7 +152,11 @@ class Numbers {
       const { signal } = guard;
       const items = await guard.map();
       if (signal.aborted || this.revision !== revision) return;
-      const { points, targets } = layout(items, this.size());
+      const { points, targets } = layout(
+        items,
+        this.size(),
+        guard.scope?.active,
+      );
       if (!targets.length)
         return "No supported controls found in the active window.";
       this.targets = targets;

@@ -1,7 +1,7 @@
 const WebSocket = require("ws");
 const { isDeepStrictEqual } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
-const { validate, validateModel, local } = require("./commands");
+const { validate, local, modelTool, modelSteps } = require("./commands");
 const { matchLabel, readWords } = require("./pointing");
 const { isLoud } = require("./speech");
 const { google, router } = require("./gemini-wire");
@@ -10,6 +10,20 @@ const { googleLocationError } = require("./trouble");
 
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
+// Google can split a word as easily as it splits two words. Only restore
+// a space at a transcript boundary if the visible text for this same turn
+// agrees character for character. Never use it to interpret a command.
+const spacingLimit = 16384;
+function finalReply({ reply, written, splits }) {
+  if (!written || !splits?.size || written.length <= reply.length) return reply;
+  let at = 0;
+  for (let i = 0; i < written.length; i++) {
+    if (written[i] === reply[at]) at++;
+    else if (written[i] !== " " || written[i - 1] === " " || !splits.has(at))
+      return reply;
+  }
+  return at === reply.length ? written : reply;
+}
 
 // Before the socket opens, a transport error says nothing about the API key.
 // Match only known codes. The error text can contain a credential or URL.
@@ -42,8 +56,9 @@ function openingFailure(code) {
 // One capture at a time. Skip unchanged background frames.
 // A tool result must never be paired with a frame taken before the action.
 class ScreenStream {
-  constructor(frame, send, error) {
+  constructor(frame, send, error, displayVersion = () => 0) {
     this.frame = frame;
+    this.displayVersion = displayVersion;
     this.send = send;
     this.error = error;
     this.lastSent = -Infinity;
@@ -73,15 +88,19 @@ class ScreenStream {
   }
   async capture(signal, inline) {
     let frame = await this.frame(this.continuous);
+    // Matching pixels on two screens don't make them the same target.
+    const unchanged = () =>
+      this.previous === frame && this.version === this.displayVersion();
     // Gemini's ordered content and tool responses accept an inline image.
     // This keeps a new observation tied to the exact request that needs it.
     if (inline && !signal.aborted) {
       if (!frame?.startsWith(jpeg))
         throw Error("Missing Gemini Live screen frame.");
       this.previous = frame;
+      this.version = this.displayVersion();
       return frame.slice(jpeg.length);
     }
-    if (signal.aborted || !frame || this.previous === frame) return;
+    if (signal.aborted || !frame || unchanged()) return;
     const wait = this.lastSent + frameInterval - performance.now();
     if (wait > 0) {
       // A just-completed action may still have the same view. In that case
@@ -90,12 +109,13 @@ class ScreenStream {
       if (signal.aborted) return;
       frame = await this.frame(this.continuous);
     }
-    if (signal.aborted || !frame || this.previous === frame) return;
+    if (signal.aborted || !frame || unchanged()) return;
     if (!frame.startsWith(jpeg))
       throw Error("Gemini Live needs a JPEG screen frame.");
     this.send(frame.slice(jpeg.length));
     this.lastSent = performance.now();
     this.previous = frame;
+    this.version = this.displayVersion();
   }
 }
 
@@ -120,6 +140,7 @@ class Gemini {
       key,
       this.model,
       this.preferences,
+      modelTool(this),
     );
     this.rate = this.wire.rate;
     this.seen = new Set();
@@ -251,6 +272,7 @@ class Gemini {
             (background) => this.frame(background, !!this.turn),
             (data) => this.send(this.wire.image(data)),
             (e) => fail(e.message),
+            this.displayVersion,
           );
           if (this.streaming) this.startVideo();
           resolve();
@@ -406,6 +428,7 @@ class Gemini {
         // layout cannot confirm the target of the first spoken action.
         const turn = this.begin();
         turn.requestFrame = this.screen?.previous;
+        turn.requestVersion = this.screen?.version;
       }
     }
     const turn = this.turn;
@@ -418,7 +441,13 @@ class Gemini {
         : e.transcript;
       this.expect(turn, turn.heard);
     }
+    if (e.visible && turn.written !== null) {
+      const text = (turn.written ?? "") + e.visible;
+      turn.written = text.length <= spacingLimit ? text : null;
+    }
     if (e.delta) {
+      if (this.direct && turn.reply && turn.reply.length < spacingLimit)
+        (turn.splits ??= new Set()).add(turn.reply.length);
       turn.reply += e.delta;
       this.status(turn.reply);
       // Audio playback can outlast the transcript by more than a second.
@@ -440,7 +469,7 @@ class Gemini {
       turn.controller.abort();
       this.turn = null;
       clearTimeout(this.timer);
-      this.done(turn.reply.trim() || "Done");
+      this.done(finalReply(turn).trim() || "Done");
       this.renewIfIdle();
     }
   }
@@ -467,12 +496,17 @@ class Gemini {
       )
         throw Error("Invalid Gemini Live tool call.");
       ids.add(c.id);
-      return validateModel(c.args?.steps);
+      return modelSteps(c.args?.steps, this, single ? null : turn.invoke);
     });
     if (this.bind && !single && batches.length > 1)
       throw Error("Paused · Waiting for a new screen.");
     if (!this.screen.previous)
       throw Error("Waiting for a screen image. Retry your request.");
+    if (
+      turn.requestFrame &&
+      turn.requestVersion !== this.screen.displayVersion()
+    )
+      throw Error("Paused · The target changed. Ask again.");
     if (single) {
       const first = batches[0][0];
       if (turn.builtin) {
@@ -488,9 +522,12 @@ class Gemini {
     }
     // Live providers can retry an action with a new call ID before the
     // updated screen arrives. Don't apply an identical input twice.
+    const comparison = batches.map(
+      (steps) => turn.invoke?.forComparison?.(steps) ?? steps,
+    );
     const repeat =
       batches.flat().some((s) => s.action !== "wait") &&
-      isDeepStrictEqual(turn.previous, batches);
+      isDeepStrictEqual(turn.previous, comparison);
     if (repeat && turn.skipped) {
       this.turn = null;
       clearTimeout(this.timer);
@@ -498,7 +535,7 @@ class Gemini {
       this.renewIfIdle();
       return;
     }
-    turn.previous = batches;
+    turn.previous = comparison;
     turn.skipped = repeat;
     turn.pending = ids;
     turn.toolTurn = this.direct;
@@ -530,6 +567,11 @@ class Gemini {
           ? "This action already ran. The duplicate was skipped. Stop and wait for a new request."
           : await (this.bind ? turn.invoke(input) : this.act(input));
         if (this.turn !== turn) return;
+        if (turn.invoke?.unsent?.()) {
+          // Nothing ran, so it isn't done, and the same call isn't a repeat.
+          if (single) throw Error("Paused · The target changed. Ask again.");
+          turn.previous = null;
+        }
         results.push({
           id: calls[i].id,
           name: "desktop",

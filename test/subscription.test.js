@@ -206,6 +206,36 @@ function desktopCall(id, ...steps) {
   return { ...tool, id, params: { ...tool.params, arguments: { steps } } };
 }
 
+test("ChatGPT binds a shared reference and never replans an invalid batch that contains one", async () => {
+  const sent = [];
+  const step = {
+    action: "click_control",
+    ref: "c111111111111-1",
+    effect: "none",
+  };
+  const { bot, events } = client(Mock, {
+    controlRefs: true,
+    observe: async () => "Latest control",
+    bind: () => async (steps) => sent.push(steps),
+  });
+  await bot.ask("Select the menu");
+  const { messages } = bot.server;
+  const schema = messages.find((m) => m.method === "thread/start").p
+    .dynamicTools;
+  assert.match(JSON.stringify(schema), /"click_control"/);
+  await bot.receive(desktopCall(1, step));
+  assert.deepEqual(sent, [[step]]);
+  const replies = messages.length;
+  await assert.rejects(
+    bot.receive(desktopCall(2, ...Array(8).fill({ action: "wait" }), step)),
+    /Unsupported action/,
+  );
+  assert.equal(messages.length, replies);
+  assert.deepEqual(sent, [[step]]);
+  assert.deepEqual(events, ["frame", "frame"]);
+  bot.close();
+});
+
 test("ChatGPT can inspect a region without input and acts on the new full frame", async () => {
   const full = screenshot("blue");
   const detail = screenshot("red");
@@ -885,6 +915,47 @@ test("a rejected ChatGPT copy cannot survive Stop or finish silently as Done", a
     /Invalid position/,
   );
   assert.deepEqual(events, ["frame", "frame"]);
+});
+test("a script that calls desktop passes the whole result on to ChatGPT", async () => {
+  const { bot } = client();
+  await bot.ask("play");
+  const { p } = bot.server.messages.find((m) => m.method === "thread/start");
+  const [, script] = /exactly like this: (.+;)$/m.exec(p.baseInstructions);
+  // Codex joins the parts of a result with line breaks before a script gets it.
+  const picture = "data:image/jpeg;base64,YWJj";
+  const shown = [];
+  const run = Object.getPrototypeOf(async () => {}).constructor;
+  await new run("tools", "text", "image", script.replace("…", ""))(
+    { desktop: async () => "Executed\nA close-up.\n" + picture },
+    (text) => shown.push(["text", text]),
+    (url) => shown.push(["image", url]),
+  );
+  assert.deepEqual(shown, [
+    ["text", "Executed"],
+    ["text", "A close-up."],
+    ["image", picture],
+  ]);
+});
+test("ChatGPT can add a missing effect once, and nothing runs before that", async () => {
+  const { bot, events } = client();
+  await bot.ask("show me the button");
+  const box = { action: "box", x: 10, y: 10, w: 50, h: 50, text: "Here" };
+  const call = (id, steps) => ({
+    ...tool,
+    id,
+    params: { ...tool.params, arguments: { steps } },
+  });
+  await bot.receive(call(1, [box]));
+  assert.deepEqual(events, ["frame"]);
+  const { result } = bot.server.messages.at(-1);
+  assert.equal(result.success, false);
+  assert.match(
+    result.contentItems[0].text,
+    /Nothing ran.+every step an effect/,
+  );
+  await bot.receive(call(2, [{ ...box, effect: "none" }]));
+  assert.deepEqual(events, ["frame", [{ ...box, effect: "none" }], "frame"]);
+  await assert.rejects(bot.receive(call(3, [box])), /invalid response/);
 });
 test("ChatGPT can correct an oversized batch once before any actions run", async () => {
   const { bot, events } = client();

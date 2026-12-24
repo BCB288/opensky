@@ -53,11 +53,28 @@ module.exports = async function checkSetup({
   assert.equal(await run("step"), "welcome");
 
   // Voice. A “no” keeps typing available and never traps anyone.
-  await next();
   if (process.platform === "linux") {
-    await title("Voice needs one more step");
-    await next();
+    const originalFetch = global.fetch;
+    const health = [];
+    try {
+      global.fetch = async (url) => {
+        health.push(url);
+        return Response.json({ status: "loading" });
+      };
+      await next();
+      await title("Voice needs one more step");
+      await sees(
+        '!$("next").disabled && $("next").textContent === "Type for now"',
+      );
+      assert.deepEqual(health, [
+        require("../app/local-services").endpoint("whisper") + "/health",
+      ]);
+      await next();
+    } finally {
+      global.fetch = originalFetch;
+    }
   } else {
+    await next();
     await title("Let Opensky hear you");
     if (mac) {
       access.refuse = true;
@@ -249,7 +266,8 @@ module.exports = async function checkSetup({
     true,
     "Setup counts as finished once the practice starts",
   );
-  await next();
+  // This closes the window, which can happen before the click has answered.
+  await run('setTimeout(() => $("next").click()); 0');
   await until(() => !find("setup"), "setup to close");
   await until(() => bar.isVisible(), "the bar");
   assert.equal(shell.opened.length, 0, "Setup must not open a page by itself");
