@@ -413,6 +413,8 @@ On a Mac and on Windows, voice works as soon as you install Opensky. A speech pr
 
 **When it thinks you’re done.** A whole local shortcut such as “Scroll down” can run after 0.26 seconds of quiet. For longer requests Opensky gives you 1.2 seconds to find the next word. If the AI gets a voice clip directly, Opensky waits 1.2 seconds, or 0.9 seconds with ChatGPT’s **Fast** mode.
 
+**In a noisy place.** Opensky learns how loud the room is while you aren’t speaking, and only counts sound clearly louder than that as your voice. Music or chatter that lasts 4 seconds without a pause is treated as the room: Opensky drops it without sending anything and keeps listening. In the first half-second after the bar opens it doesn’t know the room yet, so background sound can still start listening until it’s dropped.
+
 **Stopping by voice.** When Whisper turns your speech into text locally, say “Stop” or “Stop listening” on its own. Opensky waits for the end of the sentence so you can still say “Stop the video”. During a spoken approval, “Stop” declines that action. Press **Stop** to end the session immediately, including when the AI hears you directly or speech recognition misses a word.
 
 ### Rules
@@ -431,6 +433,7 @@ On a Mac and on Windows, voice works as soon as you install Opensky. A speech pr
 | **VOICE-10** | While you pause in the middle of a request, the bar keeps listening and Stop stays in reach. Nothing goes to an AI until the pause is over. A live voice connection hears you the whole time, and decides by itself when you’re done. |
 | **VOICE-11** | Releasing the screen after a request leaves the microphone alone, even if it’s still starting. If the cancelled request was still opening the screen, the next request can start immediately. A late screen belongs only to the cancelled request and is released. Stop releases both the screen and the microphone. |
 | **VOICE-12** | A final, standalone local voice command to stop ends the current session without a new picture, model request or desktop action. A partial transcript, typed message or late result from an older turn cannot trigger it. |
+| **VOICE-13** | Steady background sound alone never sends a clip for transcription or keeps listening going. A quiet room keeps the same minimum level as before. |
 
 ### Screens
 

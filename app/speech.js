@@ -15,11 +15,29 @@ function wave(data, rate = 24000) {
   h.writeUInt32LE(data.length, 40);
   return "data:audio/wav;base64," + Buffer.concat([h, data]).toString("base64");
 }
-function isLoud(data) {
-  let power = 0;
-  for (let i = 0; i < data.length; i += 2) power += data.readInt16LE(i) ** 2;
-  return power > (data.length / 2) * 380 ** 2;
+// Mean power of a block of PCM16 samples.
+function power(data) {
+  let sum = 0;
+  for (let i = 0; i < data.length; i += 2) sum += data.readInt16LE(i) ** 2;
+  return sum / (data.length / 2);
 }
+// The quietest a voice can be in a quiet room.
+const minimumPower = 380 ** 2;
+// In a noisy place, a voice must be this many times stronger than the
+// background, about 6 dB.
+const noiseRatio = 4;
+function isLoud(data, floor = 0) {
+  return power(data) > Math.max(minimumPower, floor * noiseRatio);
+}
+// The background is the quietest the room got in the last second, smoothed
+// over about 100 ms so one quiet beat in the music doesn't count.
+const noiseSmoothing = 0.2;
+const noiseWindow = 50;
+// Learn nothing until half a second of sound has been heard.
+const noiseLearning = 25;
+// Nobody speaks for 4 seconds without a single quiet moment. Sound that
+// loud for that long is the room, not a voice.
+const steadyBlocks = 200;
 function noTranscript(client) {
   // Clear any provisional words so they don't look like an accepted command.
   client.partial?.("");
@@ -41,7 +59,23 @@ class Speech {
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
+    // How loud the room is. It outlives each request, so the next one starts
+    // out knowing the background.
+    this.level = null;
+    this.levels = [];
     this.reset();
+  }
+  // Remember how loud this block was, smoothed, and return the background.
+  // Only the history before a request starts counts.
+  noiseFloor(data) {
+    const p = power(data);
+    this.level =
+      this.level === null ? p : this.level + (p - this.level) * noiseSmoothing;
+    this.levels.push(this.level);
+    if (this.levels.length > steadyBlocks) this.levels.shift();
+    if (this.active) return this.floor;
+    if (this.levels.length < noiseLearning) return 0;
+    return Math.min(...this.levels.slice(-noiseWindow));
   }
   // `complete` says whether these words are a whole built-in command. It must
   // not act on them.
@@ -157,11 +191,13 @@ class Speech {
     this.loud = 0;
     this.quiet = 0;
     this.active = false;
+    this.floor = 0;
   }
   push(bytes) {
     const data = Buffer.from(bytes);
     if (data.length !== this.rate / 25) return;
-    const loud = isLoud(data);
+    const floor = this.noiseFloor(data);
+    const loud = isLoud(data, floor);
     this.parts.push(data);
     if (!this.active) {
       if (this.parts.length > 14) this.parts.shift();
@@ -171,10 +207,19 @@ class Speech {
         this.start();
         this.parts = prefix;
         this.active = true;
+        // Keep the background this request started with, so a long sentence
+        // can't teach Opensky that the voice is the room.
+        this.floor = floor;
         this.partialBlocks = 0;
       }
     } else {
       this.loud = loud ? this.loud + 1 : 0;
+      if (this.loud >= steadyBlocks) {
+        // This was the room all along. Drop it without sending anything and
+        // listen again against what was just heard.
+        this.reset();
+        return;
+      }
       const limit = this.recognize ? thinkingBlocks : this.pauseBlocks;
       // Ignore brief noises in the middle of a pause. Near the end there
       // isn't time to distinguish a noise from the start of the next word,
